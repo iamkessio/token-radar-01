@@ -1,74 +1,93 @@
-// Token Radar model, comparables version (radar-2).
+// Token Radar model, comparables version (radar-3).
 //
 // Implied value is a comparables estimate, built only from the sealed snapshot.
 // No protocol name is special-cased. The same function scores every row.
 //
 // 1. Live comparables. A protocol is live-token when its record carries a token
 //    (not pre-token as defined below). For every live-token protocol with a
-//    positive market cap and positive TVL, take mcap_usd / tvl_usd and take the
-//    median per category. The overall median over all 129 such protocols is
-//    0.2049, stated here as OVERALL_MEDIAN 0.205.
+//    positive market cap and positive TVL, take mcap_usd / tvl_usd, winsorise
+//    each ratio to [0.005, 2.0] so one extreme ratio cannot move a median, and
+//    take the median per category. The overall median over all 128 such
+//    protocols is 0.2138, stated here as OVERALL_MEDIAN 0.2138.
 //    Excluded categories (see isRankable below) never price a ranked row:
-//    their multiple is the overall median 0.205, whatever their live median
+//    their multiple is the overall median 0.2138, whatever their live median
 //    is, so a bridge's high mcap/TVL cannot leak into the ranking through
 //    the category table.
 // 2. Shrinkage. Small categories are noisy, so each category median is shrunk
-//    toward the overall median with a prior weight of 5 protocols:
-//      multiple = (n * category_median + 5 * 0.205) / (n + 5)
+//    toward the overall median with a prior weight of 20 protocols:
+//      multiple = (n * category_median + 20 * 0.2138) / (n + 20)
 //    Categories with no live protocol, and protocols with no category, use
-//    0.205 directly. The result is clamped to [0.08, 0.50] and rounded to
+//    0.2138 directly. The result is clamped to [0.08, 0.35] and rounded to
 //    4 decimal places before it is used, so the dashboard can recompute a
 //    row exactly from the multipliers stored on the row.
-// 3. Growth. change_7d is clamped to [-50, 100] percent, then
-//      growth_mult = 1 + clamped_change / 100 * 0.8
-//    A missing change_7d counts as 0. Rounded to 4 places before use.
+// 3. Growth. change_7d is clamped to [-40, 60] percent, then
+//      growth_mult = 1 + clamped_change / 100 * 0.7
+//    A missing change_7d is null, not 0%: its multiplier is 1.0000 and the
+//    dashboard shows null. Rounded to 4 places before use.
 // 4. Maturity. Age is days from listed_at to the snapshot as_of date.
-//    Unknown age counts as 365 days. Then
-//      maturity_mult = 0.7 + min(age, 1095) / 1095 * 0.5
-//    so maturity runs from 0.7 for a brand new protocol to 1.2 for one
-//    listed at least three years. Rounded to 4 places before use.
+//    Unknown age counts as 180 days. Then
+//      maturity_mult = 0.75 + min(age, 365) / 365 * 0.25
+//    so maturity runs from 0.75 for a brand new protocol to 1.00 for one
+//    listed at least one year. Rounded to 4 places before use.
 // 5. Implied value.
 //      implied = max(1, round(tvl_usd * category_multiple
 //                              * growth_mult * maturity_mult))
 //
 // Category multiples from this snapshot (n = live protocols in the
-// category, median = median mcap/TVL, multiple = shrunk and clamped):
-//   AI Agents  n=2  median 0.6047  multiple 0.3192
-//   Basis Trading  n=7  median 0.6544  multiple 0.4672
-//   Bridge  n=6  median 0.5567  multiple 0.2050 (excluded category, overall median)
-//   Canonical Bridge  n=8  median 0.7464  multiple 0.2050 (excluded category, overall median)
-//   CDP  n=3  median 0.1687  multiple 0.1914
-//   CEX  n=9  median 0.0748  multiple 0.2050 (excluded category, overall median)
-//   Chain  n=1  median 3.0264  multiple 0.5000
-//   Collateral Management  n=1  median 12.1602  multiple 0.5000
-//   Cross Chain Bridge  n=4  median 1.2205  multiple 0.5000
-//   Decentralized AI  n=1  median 2.0604  multiple 0.5000
-//   Derivatives  n=2  median 2.1619  multiple 0.5000
-//   Dexs  n=11  median 0.3424  multiple 0.2995
-//   DOR  n=1  median 0.0898  multiple 0.1858
-//   Dual-Token Stablecoin  n=1  median 0.0316  multiple 0.1761
-//   Indexes  n=3  median 0.1477  multiple 0.1835
-//   Launchpad  n=1  median 0.1306  multiple 0.1926
-//   Lending  n=15  median 0.1324  multiple 0.1505
-//   Leveraged Farming  n=1  median 0.1725  multiple 0.1996
-//   Liquid Restaking  n=2  median 0.1828  multiple 0.2050 (excluded category, overall median)
-//   Liquid Staking  n=9  median 0.0406  multiple 0.2050 (excluded category, overall median)
-//   Liquidity Manager  n=1  median 0.0150  multiple 0.1733
-//   NFT Marketplace  n=1  median 2.0017  multiple 0.5000
-//   Onchain Capital Allocator  n=2  median 0.0125  multiple 0.1500
-//   Options  n=1  median 1.5145  multiple 0.4233
-//   Payments  n=2  median 0.1813  multiple 0.1982
-//   Prediction Market  n=1  median 400.2045  multiple 0.5000
-//   Privacy  n=3  median 0.9691  multiple 0.4915
-//   Restaking  n=2  median 0.0246  multiple 0.1535
-//   Risk Curators  n=1  median 2.9747  multiple 0.5000
-//   RWA  n=9  median 0.2748  multiple 0.2499
-//   Staking Pool  n=2  median 0.0018  multiple 0.1469
-//   Token Locker  n=2  median 9.5204  multiple 0.5000
-//   Yield  n=10  median 0.1802  multiple 0.1885
-//   Yield Aggregator  n=4  median 0.1510  multiple 0.1810
-//   Every other category (no live protocol with a positive market cap,
-//   including Farm, Insurance, Anchor BTC, CeDeFi, and null)  multiple 0.2050
+// category, median = winsorised median mcap/TVL, multiple = shrunk and clamped):
+//   AI Agents  n=2  median 0.6047  multiple 0.2493
+//   Algo-Stables  n=0  median n/a  multiple 0.2138
+//   Anchor BTC  n=0  median n/a  multiple 0.2138
+//   Basis Trading  n=7  median 0.6544  multiple 0.3280
+//   Bridge  n=6  median 0.5567  multiple 0.2138 (excluded category, overall median)
+//   CDP  n=3  median 0.1687  multiple 0.2079
+//   CDP Manager  n=0  median n/a  multiple 0.2138
+//   CEX  n=9  median 0.0748  multiple 0.2138 (excluded category, overall median)
+//   Canonical Bridge  n=8  median 0.7464  multiple 0.2138 (excluded category, overall median)
+//   CeDeFi  n=0  median n/a  multiple 0.2138
+//   Chain  n=1  median 2.0000  multiple 0.2989
+//   Collateral Management  n=1  median 2.0000  multiple 0.2989
+//   Collateral Markets  n=0  median n/a  multiple 0.2138
+//   Cross Chain Bridge  n=4  median 1.1180  multiple 0.3500
+//   Crypto Card Issuer  n=0  median n/a  multiple 0.2138
+//   DOR  n=1  median 0.0898  multiple 0.2079
+//   Decentralized AI  n=1  median 2.0000  multiple 0.2989
+//   Decentralized BTC  n=0  median n/a  multiple 0.2138
+//   Derivatives  n=2  median 1.6882  multiple 0.3478
+//   Dexs  n=11  median 0.3424  multiple 0.2594
+//   Dual-Token Stablecoin  n=1  median 0.0316  multiple 0.2051
+//   Farm  n=0  median n/a  multiple 0.2138
+//   Governance Incentives  n=0  median n/a  multiple 0.2138
+//   Indexes  n=3  median 0.1477  multiple 0.2052
+//   Insurance  n=0  median n/a  multiple 0.2138
+//   Interest Rate Derivatives  n=0  median n/a  multiple 0.2138
+//   Launchpad  n=1  median 0.1306  multiple 0.2098
+//   Lending  n=15  median 0.1324  multiple 0.1789
+//   Leveraged Farming  n=1  median 0.1725  multiple 0.2118
+//   Liquid Restaking  n=2  median 0.1828  multiple 0.2138 (excluded category, overall median)
+//   Liquid Staking  n=9  median 0.0406  multiple 0.2138 (excluded category, overall median)
+//   Liquidity Manager  n=1  median 0.0150  multiple 0.2043
+//   NFT Marketplace  n=1  median 2.0000  multiple 0.2989
+//   OTC Marketplace  n=0  median n/a  multiple 0.2138
+//   Onchain Capital Allocator  n=2  median 0.0125  multiple 0.1955
+//   Options  n=1  median 1.5145  multiple 0.2757
+//   Options Vault  n=0  median n/a  multiple 0.2138
+//   Payments  n=2  median 0.1813  multiple 0.2108
+//   Prediction Market  n=1  median 2.0000  multiple 0.2989
+//   Privacy  n=3  median 0.9691  multiple 0.3123
+//   RWA  n=9  median 0.2748  multiple 0.2327
+//   Reserve Currency  n=0  median n/a  multiple 0.2138
+//   Restaked BTC  n=0  median n/a  multiple 0.2138
+//   Restaking  n=2  median 0.0246  multiple 0.1966
+//   Risk Curators  n=1  median 2.0000  multiple 0.2989
+//   Stablecoin Issuer  n=0  median n/a  multiple 0.2138
+//   Stablecoin Wrapper  n=0  median n/a  multiple 0.2138
+//   Staking Pool  n=2  median 0.0050  multiple 0.1948
+//   Synthetics  n=0  median n/a  multiple 0.2138
+//   Token Locker  n=2  median 1.0326  multiple 0.2882
+//   Uncollateralized Lending  n=0  median n/a  multiple 0.2138
+//   Yield  n=9  median 0.1914  multiple 0.2068
+//   Yield Aggregator  n=4  median 0.1510  multiple 0.2033
 // The program computes these at run time from the snapshot; the table above
 // is the result on the sealed snapshot, kept here so a reader can check it
 // without running the code. The dashboard lists the same table from the
@@ -124,20 +143,20 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  overall_median: 0.205,
-  shrink_prior: 5,
+  overall_median: 0.2138,
+  shrink_prior: 20,
   multiple_min: 0.08,
-  multiple_max: 0.5,
-  growth_weight: 0.8,
-  growth_floor: -50,
-  growth_cap: 100,
-  maturity_floor: 0.7,
-  maturity_range: 0.5,
-  maturity_days: 1095,
-  unknown_age_days: 365,
+  multiple_max: 0.35,
+  growth_weight: 0.7,
+  growth_floor: -40,
+  growth_cap: 60,
+  maturity_floor: 0.75,
+  maturity_range: 0.25,
+  maturity_days: 365,
+  unknown_age_days: 180,
 };
 
-export const MODEL_VERSION = 'radar-2-comparables';
+export const MODEL_VERSION = 'radar-3-comparables';
 export const LIVE_ROWS = 24;
 
 export interface FarmStep {
@@ -173,7 +192,7 @@ export interface BoardRow {
     category_multiple: number;
     live_n: number;
     live_median: number | null;
-    growth_pct: number;
+    growth_pct: number | null;
     growth_multiplier: number;
     maturity_multiplier: number;
     age_days: number | null;
@@ -194,7 +213,7 @@ export interface RadarRow {
   age_days: number | null;
   implied_value_usd: number;
   category_multiple: number;
-  growth_pct: number;
+  growth_pct: number | null;
   growth_multiplier: number;
   maturity_multiplier: number;
 }
@@ -219,6 +238,7 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  watchlist: string[];
   category_multiples: CategoryMultiple[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -266,7 +286,7 @@ export function categoryMultiples(
     if (!(p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0)) continue;
     const key = p.category ?? 'Other';
     const list = byCategory.get(key) ?? [];
-    list.push(p.mcap_usd / p.tvl_usd);
+    list.push(Math.min(2.0, Math.max(0.005, p.mcap_usd / p.tvl_usd)));
     byCategory.set(key, list);
   }
   const out = new Map<string, CategoryMultiple>();
@@ -277,7 +297,7 @@ export function categoryMultiples(
       out.set(category, { category, live_n: 0, live_median: null, multiple: model.overall_median });
       continue;
     }
-    const med = median(ratios);
+    const med = round4(median(ratios));
     if (EXCLUDED_CATEGORIES.has(category)) {
       out.set(category, { category, live_n: ratios.length, live_median: round4(med), multiple: model.overall_median });
       continue;
@@ -303,13 +323,12 @@ export function impliedValue(
   asOf: string,
   multiples: Map<string, CategoryMultiple>,
   model: ModelConstants = MODEL,
-): { implied: number; categoryMultiple: number; liveN: number; liveMedian: number | null; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
+): { implied: number; categoryMultiple: number; liveN: number; liveMedian: number | null; growthPct: number | null; growthMult: number; maturityMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const entry = protocol.category === null ? null : multiples.get(protocol.category);
   const categoryMultiple = protocol.category === null ? model.overall_median : (entry?.multiple ?? model.overall_median);
-  const rawGrowth = finite(protocol.change_7d, 0);
-  const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  const growthMult = round4(1 + (growthPct / 100) * model.growth_weight);
+  const growthPct = protocol.change_7d === null ? null : Math.min(model.growth_cap, Math.max(model.growth_floor, protocol.change_7d));
+  const growthMult = round4(1 + ((growthPct ?? 0) / 100) * model.growth_weight);
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = round4(
     model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range,
@@ -413,10 +432,48 @@ function capitalFor(p: SnapshotProtocol): number {
 }
 
 function holdDaysFor(age: number | null): number {
-  if (age === null) return 30;
-  if (age < 180) return 60;
+  if (age === null) return 45;
+  if (age < 90) return 60;
   if (age < 365) return 45;
   return 30;
+}
+
+function holdReason(age: number | null): string {
+  if (age === null) return 'its listing age is unknown, so a mid-length window is the safe reading';
+  if (age < 90) return 'a young protocol needs a longer qualifying window to show the activity is real';
+  if (age < 365) return 'a mid-age protocol needs more than one monthly snapshot to count';
+  return 'a mature protocol is already counted in many snapshots, so a month is enough';
+}
+
+function weeklyActionFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'a supply or borrow';
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return 'a swap or liquidity add';
+  if (c.includes('bridge')) return 'a bridge or swap';
+  if (c.includes('staking') || c.includes('restak')) return 'a stake or unstake check';
+  if (c.includes('perpetual') || c.includes('derivative')) return 'a small hedge or margin check';
+  if (c.includes('prediction')) return 'a market position';
+  if (c.includes('curator') || c.includes('allocator')) return 'a vault deposit or rebalance check';
+  if (c.includes('stable')) return 'a mint or redemption';
+  if (c.includes('rwa')) return 'a yield-asset mint or hold check';
+  if (c.includes('insurance')) return 'a cover check';
+  return 'a deposit or swap';
+}
+
+function riskCheckFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('cdp') || c.includes('collateral')) return `Check ${name}'s collateral ratio and liquidation level before adding capital, and do not let the ratio fall near liquidation.`;
+  if (c.includes('rwa')) return `Check ${name}'s issuer, the underlying asset, and any redemption terms before adding capital.`;
+  if (c.includes('dex')) return `Check ${name}'s pool for impermanent loss and slippage on the pair you hold before adding capital.`;
+  if (c.includes('lend')) return `Check ${name}'s borrow rate and utilisation before adding capital, and do not borrow against a falling position.`;
+  if (c.includes('curator') || c.includes('allocator')) return `Check ${name}'s vault curator, its strategy, and its recent returns before adding capital.`;
+  if (c.includes('yield')) return `Check ${name}'s yield source and whether the rate is paid from fees or from new deposits before adding capital.`;
+  if (c.includes('derivative') || c.includes('perpetual')) return `Check ${name}'s funding rate and liquidation price before adding capital.`;
+  if (c.includes('stable')) return `Check ${name}'s peg and reserves before adding capital.`;
+  if (c.includes('insurance')) return `Check ${name}'s cover terms and what events are excluded before adding capital.`;
+  if (c.includes('prediction')) return `Check ${name}'s market rules and resolution source before adding capital.`;
+  return `Check ${name}'s own risk page and confirm its total value locked has not fallen sharply before adding capital.`;
 }
 
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
@@ -436,9 +493,10 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 }
 
 /**
- * Six farm steps, derived from the protocol's own record: category decides
+ * Seven farm steps, derived from the protocol's own record: category decides
  * the action, TVL decides the capital tier, age decides the hold days,
- * the first chain decides where the action happens. No name is special-cased.
+ * the first chain decides where the action happens. No name is special-cased,
+ * and no step invents a points program, a token name, or a launch date.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -448,9 +506,10 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   return [
     { text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
     { text: action, cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up' },
-    { text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`, cost: 'about $2 of gas a week', time: '10 minutes a week' },
-    { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
-    { text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+    { text: `Each week, make one ${weeklyActionFor(p)} on ${chain} through ${p.name} so the position stays active.`, cost: 'about $2 of gas a week', time: '10 minutes a week' },
+    { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot, because ${holdReason(age)}.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
+    { text: riskCheckFor(p), cost: 'no fee to check', time: '10 minutes' },
+    { text: `Before you withdraw, open the protocol's own page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
     { text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`, cost: 'nothing but the log', time: '5 minutes' },
   ];
 }
@@ -508,6 +567,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    watchlist: snapshot.watchlist,
     category_multiples: categoryMultiplesList,
     rows: board.map(radarRow),
     live,
