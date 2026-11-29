@@ -133,7 +133,7 @@
     return [
       { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
       { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
-      { text: 'Each week, make one ' + weeklyActionFor(p) + ' on ' + chain + ' through ' + p.name + ' so the position stays active.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
+      { text: 'Each week, make ' + weeklyActionFor(p) + ' on ' + chain + ' through ' + p.name + ' so the position stays active.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
       { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot, because ' + holdReason(p.age_days) + '.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
       { text: riskCheckFor(p), cost: 'no fee to check', time: '10 minutes' },
       { text: "Before you withdraw, open the protocol's own page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
