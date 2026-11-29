@@ -78,6 +78,8 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .status.live::before { background: var(--gold); }
 .rank1 { color: var(--gold); font-weight: 700; }
 .model { margin-top: var(--s4); padding: var(--s5); display: grid; gap: var(--s3); }
+.strip { margin-top: var(--s4); padding: var(--s4) var(--s5); display: grid; gap: var(--s2); border-left: 4px solid var(--accent); }
+.strip h2 { font-size: 17px; }
 .formula { font-family: var(--font-num); font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; background: var(--canvas); border-radius: var(--radius-control); padding: var(--s3) var(--s4); }
 .mult-table { font-size: 13px; }
 .mult-table td, .mult-table th { padding: 6px var(--s3); }
