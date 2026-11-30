@@ -124,3 +124,79 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
   th:first-child, td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; box-shadow: 1px 0 0 var(--border); }
   tbody tr:hover td:first-child { background: var(--accent-soft); }
 }
+
+/* Radar-5 additions: compact intro, KPI strip, accounting and integrity
+   lines, three-column evidence tables, expanded farm plan. */
+.intro { padding: var(--s3) 0 var(--s2); }
+.intro h1 { font-size: 24px; }
+.intro p { color: var(--muted); margin-top: var(--s1); max-width: 120ch; font-size: 14px; }
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s2); padding: var(--s2) 0; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--s2) var(--s3); display: grid; gap: 2px; }
+.kpi b { font-family: var(--font-num); font-size: 17px; font-weight: 650; }
+.kpi span { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.acct { color: var(--muted); font-size: 13px; padding: var(--s1) 0; border-top: 1px solid var(--border); }
+.acct.integ { border-top: 0; padding-top: 0; }
+.evidence { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); padding: var(--s2) 0 var(--s3); }
+.ev { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--s2) var(--s3); }
+.ev h3 { font-size: 13px; margin-bottom: var(--s1); }
+.ev p { font-size: 12px; }
+.ev .mult-table { font-size: 12px; }
+.ev .mult-table td, .ev .mult-table th { padding: 4px 6px; }
+.plan { margin-top: var(--s4); padding: var(--s5); display: grid; gap: var(--s3); }
+.plan h2 { font-size: 18px; }
+@media (max-width: 900px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .evidence { grid-template-columns: 1fr; }
+}
+
+/* Radar-5 compression: the board table must start high enough that at
+   least 10 rows are visible at 1440x900, so the above-fold blocks are
+   tightened and the main table rows are slimmed. */
+.intro h1 { font-size: 22px; }
+.intro p { font-size: 13px; line-height: 1.45; }
+.kpis { gap: 8px; padding: 8px 0; }
+.kpi { padding: 8px 10px; }
+.kpi b { font-size: 15px; }
+.kpi span { font-size: 11px; line-height: 1.3; }
+.acct { font-size: 12px; }
+.evidence { padding: 8px 0 12px; }
+.ev h3 { font-size: 12px; }
+.ev p { font-size: 11.5px; line-height: 1.45; }
+.ev .mult-table { font-size: 11px; }
+.ev .mult-table td, .ev .mult-table th { padding: 3px 5px; }
+.controls { padding: 12px 0; }
+.field input, .field select { min-height: 32px; }
+.tabs button { min-height: 28px; }
+table { font-size: 13px; }
+th, td { padding: 5px 8px; }
+/* Equation rows in the detail drawer must wrap instead of overflowing. */
+.equation div span { min-width: 0; overflow-wrap: anywhere; }
+.equation div span:last-child { text-align: right; }
+
+/* Radar-5 compression round 2: the table must start by ~450px so 10 rows
+   fit in 900px. Tighten everything above the fold further. */
+.shell { padding-top: 16px; }
+.intro h1 { font-size: 20px; }
+.intro p { font-size: 12.5px; }
+.kpi { padding: 6px 8px; }
+.kpi b { font-size: 14px; }
+.kpi span { font-size: 10px; }
+.ev { padding: 6px 10px; }
+.ev h3 { margin-bottom: 4px; }
+.ev .mult-table td, .ev .mult-table th { padding: 2px 5px; }
+.controls { padding: 10px 0; gap: 8px; }
+.field input, .field select { min-height: 30px; }
+.tabs button { min-height: 26px; }
+th, td { padding: 4px 6px; }
+.cat { font-size: 12px; }
+
+/* Radar-5 detail drawer: keep the equation labels on one line and tighten
+   sections so How-made, peers, verdict and the net matrix all fit in 900px. */
+.detail { font-size: 12.5px; padding: 12px 16px; }
+.detail h2 { font-size: 20px; }
+.detail h3 { font-size: 14px; }
+.detail-section { margin-top: 8px; padding-top: 8px; }
+.detail .mult-table td, .detail .mult-table th { padding: 2px 6px; }
+.equation { gap: 0; }
+.equation div span:first-child { flex: none; white-space: nowrap; }
+.equation div b { min-width: 0; overflow-wrap: anywhere; white-space: normal; text-align: right; font-weight: 400; }
