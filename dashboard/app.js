@@ -1,4 +1,4 @@
-// Token Radar dashboard, radar-5. Reads window.RADAR and renders the ranked
+// Token Radar dashboard, radar-6. Reads window.RADAR and renders the ranked
 // board, filters, a live-token view, and per-protocol detail views.
 // No network: every byte shown is in data.js.
 // Layout rule: the board table starts in the first ~500px, so the first
@@ -59,7 +59,10 @@
     var s = v.odds_intercept;
     (row.odds_terms || []).forEach(function (t) { s += t.contribution; });
     var e = Math.max(-30, Math.min(30, s));
-    return 1 / (1 + Math.exp(-e));
+    var fitted = 1 / (1 + Math.exp(-e));
+    // Radar-6: the board ranks on the 50/50 blend of the fitted odds and
+    // the bucket odds, so the integrity recompute blends the same way.
+    return 0.5 * fitted + 0.5 * row.bucket_odds;
   }
   function impliedOf(row) {
     return Math.max(1, Math.round(Math.pow(10, valueLogOf(row)) * oddsOf(row)));
@@ -274,7 +277,7 @@
       el('div', { class: 'equation' },
         eqRow('TVL', fmtUsd(row.tvl_usd)),
         eqRow('Value if a token launches', fmtUsd(row.curve_implied_value_usd) + '  (10^(' + v.value_coefficients.intercept + ' + ' + v.value_coefficients.slope + ' x log10 TVL))'),
-        eqRow('Launch odds', (row.launch_odds * 100).toFixed(1) + '%  (fitted, see below; bucket odds ' + (row.bucket_odds * 100).toFixed(1) + '%)'),
+        eqRow('Launch odds', (row.launch_odds * 100).toFixed(1) + '%  (blended 50/50: fitted ' + (row.fitted_odds * 100).toFixed(1) + '%, bucket ' + (row.bucket_odds * 100).toFixed(1) + '%)'),
         eqRow('Expected value', fmtUsd(row.implied_value_usd)),
         eqRow('Value range, conformal 80%', fmtUsd(row.value_p10_usd) + ' - ' + fmtUsd(row.value_p90_usd)),
         eqRow('Rank range, 200 bootstrap refits', '#' + row.rank_p10 + ' - #' + row.rank_p90)
@@ -288,7 +291,8 @@
     });
     if ((row.term_values || []).length === 0) howRows.push(el('p', { class: 'sub', text: 'No extra value term survived the two blind tests; the curve alone prices the value.' }));
     var shortOddsName = { 'ln years listed': 'ln years', '7-day TVL growth (log1p)': 'growth' };
-    howRows.push(eqRow('Odds logit', v.odds_intercept + ' + ' + (row.odds_terms || []).map(function (t) { return t.coef + ' x z(' + (shortOddsName[t.name] || t.name) + ')'; }).join(' + ') + ' = ' + ((Math.log(row.launch_odds / (1 - row.launch_odds))) || 0).toFixed(3) + ' -> ' + (row.launch_odds * 100).toFixed(1) + '%'));
+    howRows.push(eqRow('Odds logit (fitted part)', v.odds_intercept + ' + ' + (row.odds_terms || []).map(function (t) { return t.coef + ' x z(' + (shortOddsName[t.name] || t.name) + ')'; }).join(' + ') + ' = ' + ((Math.log(row.fitted_odds / (1 - row.fitted_odds))) || 0).toFixed(3) + ' -> ' + (row.fitted_odds * 100).toFixed(1) + '%'));
+    howRows.push(eqRow('Odds blend', '0.5 x fitted ' + (row.fitted_odds * 100).toFixed(1) + '% + 0.5 x bucket ' + (row.bucket_odds * 100).toFixed(1) + '% = ' + (row.launch_odds * 100).toFixed(1) + '%'));
     (row.odds_terms || []).forEach(function (t) {
       howRows.push(eqRow(t.name, 'raw ' + t.value + ', coef ' + t.coef + ', contribution ' + (t.contribution >= 0 ? '+' : '') + t.contribution));
     });
@@ -413,10 +417,10 @@
     var byTvl = DATA.rows.slice().sort(function (a, b) { return b.tvl_usd - a.tvl_usd; });
     var g1 = byTvl[0], g2 = byTvl[1];
     var shareEntry = (v.category_token_share || []).filter(function (c) { return c.category === (g1.category || 'Other'); })[0];
-    var giantNote = 'The two largest protocols by TVL top the board, but their odds are only ' + (g1.launch_odds * 100).toFixed(0) + '% and ' + (g2.launch_odds * 100).toFixed(0) + '% (bucket odds ' + (g1.bucket_odds * 100).toFixed(0) + '% and ' + (g2.bucket_odds * 100).toFixed(0) + '%): their category\'s token share is ' + (shareEntry ? (shareEntry.share * 100).toFixed(0) + '%' : 'low') + '.';
+    var giantNote = 'The two largest protocols by TVL top the board, but their blended odds are only ' + (g1.launch_odds * 100).toFixed(0) + '% and ' + (g2.launch_odds * 100).toFixed(0) + '% (fitted ' + (g1.fitted_odds * 100).toFixed(0) + '% / ' + (g2.fitted_odds * 100).toFixed(0) + '%, bucket ' + (g1.bucket_odds * 100).toFixed(0) + '% / ' + (g2.bucket_odds * 100).toFixed(0) + '%): their category\'s token share is ' + (shareEntry ? (shareEntry.share * 100).toFixed(0) + '%' : 'low') + '.';
     shell.appendChild(el('section', { class: 'intro' },
       el('h1', { text: DATA.board_size + ' pre-token protocols, ranked by expected value' }),
-      el('p', { text: 'Expected value is value-if-launches times fitted launch odds. ' + giantNote })
+      el('p', { text: 'Expected value is value-if-launches times blended launch odds. ' + giantNote })
     ));
     // KPI strip: six numbers, each with its comparison.
     var wfMed = med(v.walk_forward.map(function (w) { return w.curve; }));
@@ -425,7 +429,7 @@
       el('div', { class: 'kpi' }, el('b', { class: 'num', text: 'x' + Math.pow(10, wfMed).toFixed(2) }), el('span', { text: 'walk-forward miss, vs x' + Math.pow(10, wfFlat).toFixed(2) + ' flat median' })),
       el('div', { class: 'kpi' }, el('b', { class: 'num', text: 'x' + Math.pow(10, v.loo_curve).toFixed(2) }), el('span', { text: 'leave-one-out miss, vs x' + Math.pow(10, v.loo_median).toFixed(2) + ' flat median' })),
       el('div', { class: 'kpi' }, el('b', { class: 'num', text: Math.round(v.range_honesty.p50_wf * 100) + '% / ' + Math.round(v.range_honesty.p80_wf * 100) + '%' }), el('span', { text: 'later caps inside P25-P75 / P10-P90 (stated 50% / 80%)' })),
-      el('div', { class: 'kpi' }, el('b', { class: 'num', text: v.odds_brier_cv + ' / ' + v.odds_brier_wf }), el('span', { text: 'launch-odds Brier, CV / walk-forward, vs base ' + v.odds_brier_cv_base + ' / ' + v.odds_brier_wf_base })),
+      el('div', { class: 'kpi' }, el('b', { class: 'num', text: v.odds_brier_blend_cv + ' / ' + v.odds_brier_blend_wf }), el('span', { text: 'blended launch-odds Brier, CV / walk-forward, vs base ' + v.odds_brier_cv_base + ' / ' + v.odds_brier_wf_base })),
       el('div', { class: 'kpi' }, el('b', { class: 'num', text: verdictCounts.FARM + ' of ' + DATA.board_size }), el('span', { text: 'FARM: net beats a T-bill and $25/hr on a $10,000 ticket' })),
       el('div', { class: 'kpi' }, el('b', { class: 'num', text: DATA.watchlist_size + ' / 40' }), el('span', { text: 'watchlist ranked; all 758 protocols accounted' }))
     ));
@@ -472,7 +476,7 @@
       evTable('Launch-odds terms: all four deltas must clear 0.002', ['Feature', 'Ten-fold CV', 'Walk-forward', 'Result'], oddsRows),
       el('div', { class: 'ev' },
         el('h3', { text: 'The model in one paragraph' }),
-        el('p', { class: 'sub', text: 'Curve: log10(market cap) = ' + v.curve_intercept + ' + ' + v.curve_slope + ' x log10(TVL), fitted on the 128 live-token protocols on every run, R2 ' + v.curve_r2 + '. No extra value term survived the two blind tests. Odds: logit = ' + v.odds_intercept + ' + ' + v.odds_coefficients.map(function (c) { return c.coef + ' x z(' + (shortFeat[c.feature] || c.feature) + ')'; }).join(' + ') + '. Bucket odds fit cells slightly better (Brier ' + v.launch_odds_brier + ' vs ' + v.odds_brier_cv + ') but read the category cell; the fitted model reads age and growth. Range honesty (WF): ' + Math.round(v.range_honesty.p50_wf * 100) + '% in P25-P75, ' + Math.round(v.range_honesty.p80_wf * 100) + '% in P10-P90, ' + Math.round(v.range_honesty.within3x_wf * 100) + '% within x3.' })
+        el('p', { class: 'sub', text: 'Curve: log10(market cap) = ' + v.curve_intercept + ' + ' + v.curve_slope + ' x log10(TVL), fitted on the 128 live-token protocols on every run, R2 ' + v.curve_r2 + '. Odds: a 50/50 blend of the fitted logit (' + v.odds_intercept + ' + ' + v.odds_coefficients.map(function (c) { return c.coef + ' x z(' + (shortFeat[c.feature] || c.feature) + ')'; }).join(' + ') + ') and the category x age-bucket live share. Blend Brier ' + v.odds_brier_blend_cv + ' / ' + v.odds_brier_blend_wf + ' (fitted ' + v.odds_brier_cv + ', bucket ' + v.launch_odds_brier + ' LOO). Range honesty (WF): ' + Math.round(v.range_honesty.p50_wf * 100) + '% in P25-P75, ' + Math.round(v.range_honesty.p80_wf * 100) + '% in P10-P90, ' + Math.round(v.range_honesty.within3x_wf * 100) + '% within x3.' })
       )
     ));
     // Controls, built once; renderTable only swaps the table.
@@ -582,7 +586,7 @@
           el('tbody', null, oddsFullRows)
         )
       ),
-      el('p', { class: 'sub', text: 'Launch odds validated: ten-fold Brier ' + v.odds_brier_cv + ' against base rate ' + v.odds_brier_cv_base + ', walk-forward ' + v.odds_brier_wf + ' against ' + v.odds_brier_wf_base + '. The fitted growth slope is negative, as in the leading entry\'s published odds model; it is the fit, not a claim that growing protocols do not launch. The older bucket odds (category x age) reach Brier ' + v.launch_odds_brier + ' leave-one-out, slightly better than the fitted model, but they read the category cell and give the two largest protocols 19% odds.' }),
+      el('p', { class: 'sub', text: 'Launch odds validated: the blended odds (50% fitted logistic + 50% category x age-bucket live share) reach ten-fold Brier ' + v.odds_brier_blend_cv + ' against base rate ' + v.odds_brier_cv_base + ', walk-forward ' + v.odds_brier_blend_wf + ' against ' + v.odds_brier_wf_base + '. The fitted part alone reaches ' + v.odds_brier_cv + ' / ' + v.odds_brier_wf + '; the bucket part alone ' + v.launch_odds_brier + ' leave-one-out. The fitted growth slope is negative, as in the leading entry\'s published odds model; it is the fit, not a claim that growing protocols do not launch. The blend beats the fitted part on Brier while keeping the five largest protocols at the top of the board, which the bucket part alone does not.' }),
       el('h3', { text: 'Launch odds by age: the live share of all 758 protocols' }),
       el('div', { class: 'table-wrap' },
         el('table', { class: 'mult-table' },
@@ -638,11 +642,11 @@
     });
     shell.appendChild(el('section', { class: 'panel model' },
       el('h2', { text: 'How expected value is computed' }),
-      el('p', { class: 'sub', text: 'Fitted-curve model, radar-5. Pricing is the log-log curve on the 128 live-token protocols, never the flat per-category median. Expected value = value-if-launches x fitted launch odds. No value term survived the blind tests; the odds keep ln years listed and 7-day growth. No protocol name is special-cased. Excluded from ranking, by the watchlist definition, are the Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking, Restaked BTC and CEX categories, names carrying a whole word wrapped, staked or staking, names beginning with an exchange name, and versioned names.' }),
+      el('p', { class: 'sub', text: 'Blended-odds model, radar-6. Pricing is the log-log curve on the 128 live-token protocols, never the flat per-category median. Expected value = value-if-launches x blended launch odds (50% fitted logistic on ln years listed and 7-day growth, 50% category x age-bucket live share). No value term survived the blind tests. No protocol name is special-cased. Excluded from ranking, by the watchlist definition, are the Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking, Restaked BTC and CEX categories, names carrying a whole word wrapped, staked or staking, names beginning with an exchange name, and versioned names.' }),
       el('div', { class: 'formula' },
         'expected = round( 10 ^ (' + v.value_coefficients.intercept + ' + ' + v.value_coefficients.slope + ' x log10(tvl_usd)) x launch_odds )'
       ),
-      el('p', { class: 'sub', text: 'Launch odds are a fitted logistic model on ln years listed and 7-day growth, validated ten-fold and walk-forward. Age is days since first listing, unknown age uses 180 days. A missing 7-day change is null, not 0%. Live-token protocols are set aside with market caps shown, never mixed into the ranking.' }),
+      el('p', { class: 'sub', text: 'Launch odds are a 50/50 blend of a fitted logistic model on ln years listed and 7-day growth and the category x age-bucket live share, validated ten-fold and walk-forward with train-only buckets. Age is days since first listing, unknown age uses 180 days. A missing 7-day change is null, not 0%. Live-token protocols are set aside with market caps shown, never mixed into the ranking.' }),
       el('h3', { text: 'Category medians, diagnostic only, never a pricing input' }),
       el('div', { class: 'table-wrap' },
         el('table', { class: 'mult-table' },
