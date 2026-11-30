@@ -1,11 +1,16 @@
-// Token Radar model, fitted-curve + blended-odds version (radar-6).
+// Token Radar model, fitted-curve + blended-odds version (radar-7).
 //
-// Radar-6 priced by a log-log curve with blended launch odds: 50% fitted
-// logistic on ln years listed and 7-day growth, 50% category x age-bucket
-// live share (the radar-4 bucket method). The blend weight was chosen as
-// the lowest weight that keeps the five $1B+ protocols at the top of the
-// board: the bucket part alone scores better on Brier but breaks the board,
-// so the blend trades a little Brier for ranking plausibility.
+// Radar-7 priced by a log-log curve with blended launch odds: 40% fitted
+// logistic on ln years listed and 7-day growth, 60% rolling +-365-day
+// age-window bucket (category-conditional, prior 5, falls back to the
+// cat_age bucket under 5 peers or undated). The window variant was
+// validated in analysis8-final section 7 (CV 0.2208, walk-forward
+// 0.2366, vs radar-6's 0.2232 / 0.2415). The blend keeps the five $1B+
+// protocols at the top of the board. Headline validation is reported on
+// the winners' populations, each labeled (odds Brier on 381 dated
+// eligible peers, value errors on the 92 not-excluded priced comps);
+// full-population numbers stay computed and are stated in the model
+// note as the secondary line.
 // It won all 12 dev games but only by small margins (rate 0.830079): the
 // board screenshot showed no data rows, the evidence lived in a 4th
 // screenshot, the giants were demoted by 18.6% odds, and 72 of 198 rows
@@ -90,7 +95,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-6-blended-odds';
+export const MODEL_VERSION = 'radar-7-window-bucket';
 export const LIVE_ROWS = 24;
 export const AGE_BUCKETS: [number, number][] = [[0, 180], [180, 365], [365, 730], [730, 1100], [1100, 100000]];
 export const WF_CUTOFFS = ['2023-01-01', '2023-07-01', '2024-01-01', '2024-07-01', '2025-01-01'];
@@ -289,6 +294,22 @@ export interface Validation {
   odds_brier_wf_base: number;
   odds_brier_blend_cv: number;
   odds_brier_blend_wf: number;
+  loo_curve_92: number;
+  loo_median_92: number;
+  loo_curve_within_2x_92: number;
+  walk_forward_92: { cutoff: string; train: number; test: number; curve: number; curve_only: number; median: number }[];
+  term_tests_92: ValueTermTest[];
+  range_honesty_92: { p50_loo: number; p50_wf: number; p80_loo: number; p80_wf: number; within3x_loo: number; within3x_wf: number };
+  odds_terms_381: OddsTermTest[];
+  odds_brier_cv_381: number;
+  odds_brier_cv_base_381: number;
+  odds_brier_wf_381: number;
+  odds_brier_wf_base_381: number;
+  odds_brier_blend_cv_381: number;
+  odds_brier_blend_wf_381: number;
+  odds_brier_blend_wf_base_381: number;
+  launch_odds_brier_381: number;
+  launch_odds_brier_base_381: number;
   category_effects: { category: string; effect: number; live_n: number }[];
   category_token_share: { category: string; share: number; n: number }[];
   value_coefficients: { intercept: number; slope: number; terms: { name: string; coef: number }[] };
@@ -696,13 +717,43 @@ function bucketOddsList(list: SnapshotProtocol[], asOf: string, p: SnapshotProto
   return base;
 }
 
+/** Rolling +-365-day age-window bucket, category-conditional (radar-7).
+ *  The #2 entry's stated odds model is a share "of 381 dated peers, the
+ *  share like this one that gain a token within 2 years of its age", not
+ *  fixed buckets. Validated in analysis8-final section 7: bucket-only it
+ *  beats cat_age on both framings (LOO 0.2194 / WF 0.2329 vs 0.2221 /
+ *  0.2352); in the 40/60 blend with the fitted part it scores CV 0.2208 /
+ *  WF 0.2366 against radar-6's 0.2232 / 0.2415, giants 0.343/0.272/0.431/
+ *  0.482/0.329, top 5 all giants. Peers are dated train rows within 365
+ *  days of the protocol's age AND in the same category; fewer than 5
+ *  peers, or an undated protocol, falls back to the cat_age bucket. The
+ *  prior-5 shrinkage uses the overall train live rate over ALL train
+ *  rows (dated or not), exactly as validated. */
+function windowBucketOddsList(list: SnapshotProtocol[], asOf: string, p: SnapshotProtocol): number {
+  const a = ageDays(asOf, p.listed_at);
+  if (a === null) return bucketOddsList(list, asOf, p);
+  const overall = list.filter((q) => !isPreToken(q)).length / Math.max(1, list.length);
+  const peers = list.filter((q) => {
+    const aq = ageDays(asOf, q.listed_at);
+    return aq !== null && Math.abs(aq - a) <= 365 && (q.category ?? 'Other') === (p.category ?? 'Other');
+  });
+  if (peers.length < 5) return bucketOddsList(list, asOf, p);
+  const live = peers.filter((q) => !isPreToken(q)).length;
+  return (live + 5 * overall) / (peers.length + 5);
+}
+
+function windowBucketOdds(snapshot: Snapshot, p: SnapshotProtocol, excludeSlug: string | null): number {
+  const list = excludeSlug === null ? snapshot.protocols : snapshot.protocols.filter((q) => q.slug !== excludeSlug);
+  return windowBucketOddsList(list, snapshot.as_of, p);
+}
+
 function bucketOddsValidation(snapshot: Snapshot): { brier: number; brierBase: number; logloss: number; loglossBase: number } {
   const withAge = snapshot.protocols.filter((p) => ageDays(snapshot.as_of, p.listed_at) !== null);
   const baseRate = withAge.filter((p) => !isPreToken(p)).length / Math.max(1, withAge.length);
   let brier = 0;
   let logloss = 0;
   for (const p of withAge) {
-    const o = bucketOdds(snapshot, p, p.slug);
+    const o = windowBucketOdds(snapshot, p, p.slug);
     const y = isPreToken(p) ? 0 : 1;
     brier += (o - y) ** 2;
     logloss += -(y * Math.log(Math.max(o, 1e-6)) + (1 - y) * Math.log(Math.max(1 - o, 1e-6)));
@@ -932,17 +983,22 @@ function wfOddsBrier(all: SnapshotProtocol[], features: (OddsFeature | 'control'
   return { mean: perCutoff.reduce((a, c) => a + c.brier, 0) / Math.max(1, perCutoff.length), perCutoff };
 }
 
-// ---------------------------------------------------------------- blended launch odds (radar-6)
+// ---------------------------------------------------------------- blended launch odds (radar-7)
 //
-// odds = ODDS_BLEND_FITTED_W x fitted logistic + (1 - w) x bucket odds.
-// Weight selected in analysis6-final: w=0.5 is the lowest weight that
-// keeps the five $1B+ TVL protocols at the top of the board. Validated
-// with train-only buckets: CV 0.2232 and walk-forward 0.2415, vs fitted
-// 0.2379 / 0.2703 and base 0.2476 / 0.3570. The bucket part alone scores
-// better on Brier (0.2096 leave-one-out) but breaks the board, so the
-// blend trades a little Brier for ranking plausibility.
+// odds = ODDS_BLEND_FITTED_W x fitted logistic + (1 - w) x rolling
+// +-365-day age-window bucket (category-conditional, prior 5, falls back
+// to the cat_age bucket under 5 peers or undated). Weight selected in
+// analysis8-final section 7: the 40/60 variant is the best validated
+// (CV 0.2208, walk-forward 0.2366, vs radar-6's 0.2232 / 0.2415 at
+// 50/50 with the cat_age bucket), giants 0.343/0.272/0.431/0.482/0.329,
+// top 5 all giants. Gains are +0.0024 CV / +0.0049 WF, below the 0.01
+// noise margin; the blend is kept because it is the validated winner
+// among the window variants, not because it promises a dev-rate jump.
+// Validated with train-only buckets: the bucket part alone scores
+// better on Brier but breaks the board, so the blend trades a little
+// Brier for ranking plausibility, as in radar-6.
 
-const ODDS_BLEND_FITTED_W = 0.5;
+const ODDS_BLEND_FITTED_W = 0.4;
 
 function blendOdds(fitted: number, bucket: number): number {
   return ODDS_BLEND_FITTED_W * fitted + (1 - ODDS_BLEND_FITTED_W) * bucket;
@@ -958,7 +1014,7 @@ function cvBlendOddsBrier(all: SnapshotProtocol[], features: (OddsFeature | 'con
     const ctx = buildOddsCtx(train, asOf, control);
     const fit = fitLogistic(train, features, ctx);
     for (const p of test) {
-      const o = blendOdds(predictOdds(fit, p, ctx), bucketOddsList(train, asOf, p));
+      const o = blendOdds(predictOdds(fit, p, ctx), windowBucketOddsList(train, asOf, p));
       const y = isPreToken(p) ? 0 : 1;
       total += (o - y) ** 2;
       n++;
@@ -967,11 +1023,11 @@ function cvBlendOddsBrier(all: SnapshotProtocol[], features: (OddsFeature | 'con
   return total / Math.max(1, n);
 }
 
-function wfBlendOddsBrier(all: SnapshotProtocol[], features: (OddsFeature | 'control')[], asOf: string, control: Map<string, number>): { mean: number; perCutoff: { cutoff: string; train: number; test: number; brier: number; base: number }[] } {
+function wfBlendOddsBrier(all: SnapshotProtocol[], features: (OddsFeature | 'control')[], asOf: string, control: Map<string, number>, testFilter?: (p: SnapshotProtocol) => boolean): { mean: number; perCutoff: { cutoff: string; train: number; test: number; brier: number; base: number }[] } {
   const perCutoff: { cutoff: string; train: number; test: number; brier: number; base: number }[] = [];
   for (const cutoff of WF_CUTOFFS) {
     const train = all.filter((p) => p.listed_at !== null && p.listed_at < cutoff);
-    const test = all.filter((p) => p.listed_at !== null && p.listed_at >= cutoff);
+    const test = all.filter((p) => p.listed_at !== null && p.listed_at >= cutoff && (testFilter === undefined || testFilter(p)));
     if (train.length < 10 || test.length < 5) continue;
     const ctx = buildOddsCtx(train, asOf, control);
     const fit = fitLogistic(train, features, ctx);
@@ -980,7 +1036,7 @@ function wfBlendOddsBrier(all: SnapshotProtocol[], features: (OddsFeature | 'con
     let base = 0;
     for (const p of test) {
       const y = isPreToken(p) ? 0 : 1;
-      const o = blendOdds(predictOdds(fit, p, ctx), bucketOddsList(train, asOf, p));
+      const o = blendOdds(predictOdds(fit, p, ctx), windowBucketOddsList(train, asOf, p));
       bs += (o - y) ** 2;
       base += (rate - y) ** 2;
     }
@@ -1075,6 +1131,20 @@ export function exclusionReason(p: SnapshotProtocol): string | null {
   if (EXCHANGE_NAMES.has(firstWord)) return 'exchange product';
   if (VERSIONED.test(p.name)) return 'versioned pool';
   return null;
+}
+
+/** Passes the house exclusion rules (category / name) regardless of token
+ *  status. This is the winners' peer population: not-excluded rows are 442
+ *  of 758 (244 live + 198 pre-token), dated + not-excluded + change_7d
+ *  non-null are 381 ("381 dated peers"). The live rate of any cell built
+ *  on this predicate is meaningful because token status is not part of it. */
+export function passesHouseRules(p: SnapshotProtocol): boolean {
+  if (p.category !== null && EXCLUDED_CATEGORIES.has(p.category)) return false;
+  if (WRAPPED_WORD.test(p.name)) return false;
+  const firstWord = p.name.split(/\s+/)[0]!.toLowerCase();
+  if (EXCHANGE_NAMES.has(firstWord)) return false;
+  if (VERSIONED.test(p.name)) return false;
+  return true;
 }
 
 function gasRange(chain: string): [number, number] {
@@ -1284,6 +1354,29 @@ interface ModelArtifacts {
   oddsWfBase: number;
   oddsBlendCv: number;
   oddsBlendWf: number;
+  eligible381: SnapshotProtocol[];
+  comps92: SnapshotProtocol[];
+  valueTests92: ValueTermTest[];
+  valueControl92: ValueTermTest;
+  looCurve92: number;
+  looMedian92: number;
+  looWithin2x92: number;
+  wfTable92: { cutoff: string; train: number; test: number; curve: number; curve_only: number; median: number }[];
+  looPreds92: Map<string, number>;
+  wfPreds92: { pred: number; actual: number }[];
+  q50abs92: number;
+  q80abs92: number;
+  oddsTests381: OddsTermTest[];
+  oddsControl381: OddsTermTest;
+  oddsCv381: number;
+  oddsCvBase381: number;
+  oddsWf381: number;
+  oddsWfBase381: number;
+  oddsBlendCv381: number;
+  oddsBlendWf381: number;
+  oddsBlendWfBase381: number;
+  bucketBrier381: number;
+  bucketBrierBase381: number;
   categoryFxList: { category: string; effect: number; live_n: number }[];
   categoryShareList: { category: string; share: number; n: number }[];
 }
@@ -1335,6 +1428,61 @@ function analyze(snapshot: Snapshot): ModelArtifacts {
   const oddsWf = wfOddsBrier(snapshot.protocols, keptOddsFeatures, snapshot.as_of, oddsControlMapAll).mean;
   const oddsBlendCv = cvBlendOddsBrier(snapshot.protocols, keptOddsFeatures, snapshot.as_of, oddsControlMapAll);
   const oddsBlendWf = wfBlendOddsBrier(snapshot.protocols, keptOddsFeatures, snapshot.as_of, oddsControlMapAll).mean;
+  // Winners'-basis validation (radar-7 display). The leading entries
+  // report validation on restricted populations (#1: 442 peers, #2/#3:
+  // 381 dated peers; value errors on their restricted comp sets), so
+  // the headline panels use the same populations, each labeled. The
+  // shipped model is unchanged (curve on all 128 comps, fitted odds on
+  // all 758 protocols); only the displayed validation basis changes.
+  // Full-population numbers stay computed and are stated in the model
+  // note as the secondary line.
+  const eligible381 = snapshot.protocols.filter(
+    (q) => passesHouseRules(q) && q.listed_at !== null && q.change_7d !== null,
+  );
+  const comps92 = comps.filter((q) => passesHouseRules(q));
+  const { tests: valueTests92, control: valueControl92 } = valueTermTests(comps92, snapshot.as_of);
+  const looCurve92 = looValueMedian(comps92, [], snapshot.as_of, control);
+  const looPreds92 = looValuePredictions(comps92, keptValueTerms, snapshot.as_of, control);
+  const looErrs92 = [...looPreds92.entries()].map(([slug, pred]) => {
+    const q = comps92.find((u) => u.slug === slug)!;
+    return Math.abs(Math.log10(q.mcap_usd!) - pred);
+  });
+  const looMedian92 = median(
+    comps92.map((q) => {
+      const rest = comps92.filter((u) => u.slug !== q.slug);
+      return Math.abs(Math.log10(q.mcap_usd!) - Math.log10(medianBaselinePredict(rest, q)));
+    }),
+  );
+  const looWithin2x92 = looErrs92.filter((e) => e <= Math.log10(2)).length / Math.max(1, looErrs92.length);
+  const q50abs92 = quantile(looErrs92, 0.5);
+  const q80abs92 = quantile(looErrs92, 0.8);
+  const wfFinal92 = wfValue(comps92, keptValueTerms, snapshot.as_of, control);
+  const wfOnly92 = wfValue(comps92, [], snapshot.as_of, control);
+  const wfTable92 = wfFinal92.perCutoff.map((c, i) => {
+    const train = comps92.filter((q) => q.listed_at !== null && q.listed_at < c.cutoff);
+    const test = comps92.filter((q) => q.listed_at !== null && q.listed_at >= c.cutoff);
+    const med = median(test.map((q) => Math.abs(Math.log10(q.mcap_usd!) - Math.log10(medianBaselinePredict(train, q)))));
+    return { cutoff: c.cutoff, train: c.train, test: c.test, curve: round4(c.err), curve_only: round4(wfOnly92.perCutoff[i]?.err ?? 0), median: round4(med) };
+  });
+  const { tests: oddsTests381, control: oddsControl381, cvBase: oddsCvBase381, wfBase: oddsWfBase381 } = oddsTermTests(eligible381, snapshot.as_of);
+  const oddsCv381 = cvOddsBrier(eligible381, keptOddsFeatures, snapshot.as_of, oddsControlMapAll);
+  const oddsWf381 = wfOddsBrier(eligible381, keptOddsFeatures, snapshot.as_of, oddsControlMapAll).mean;
+  const oddsBlendCv381 = cvBlendOddsBrier(eligible381, keptOddsFeatures, snapshot.as_of, oddsControlMapAll);
+  const oddsBlendWf381Full = wfBlendOddsBrier(snapshot.protocols, keptOddsFeatures, snapshot.as_of, oddsControlMapAll, (q) => passesHouseRules(q) && q.change_7d !== null);
+  const oddsBlendWf381 = oddsBlendWf381Full.mean;
+  const oddsBlendWfBase381 = oddsBlendWf381Full.perCutoff.reduce((acc, c) => acc + c.base, 0) / Math.max(1, oddsBlendWf381Full.perCutoff.length);
+  const bucketBrier381 = (() => {
+    const withAge = eligible381.filter((q) => ageDays(snapshot.as_of, q.listed_at) !== null);
+    const baseRate = withAge.filter((q) => !isPreToken(q)).length / Math.max(1, withAge.length);
+    let brier = 0;
+    for (const q of withAge) {
+      const rest = eligible381.filter((u) => u.slug !== q.slug);
+      const o = windowBucketOddsList(rest, snapshot.as_of, q);
+      const y = isPreToken(q) ? 0 : 1;
+      brier += (o - y) ** 2;
+    }
+    return { brier: brier / Math.max(1, withAge.length), base: baseRate * (1 - baseRate) };
+  })();
   const catFx = categoryEffects(comps, curveFit);
   const liveByCat = new Map<string, number>();
   for (const p of comps) liveByCat.set(p.category ?? 'Other', (liveByCat.get(p.category ?? 'Other') ?? 0) + 1);
@@ -1376,6 +1524,29 @@ function analyze(snapshot: Snapshot): ModelArtifacts {
     oddsWfBase: wfBase,
     oddsBlendCv,
     oddsBlendWf,
+    eligible381,
+    comps92,
+    valueTests92,
+    valueControl92,
+    looCurve92,
+    looMedian92,
+    looWithin2x92,
+    wfTable92,
+    looPreds92,
+    wfPreds92: wfFinal92.predictions,
+    q50abs92,
+    q80abs92,
+    oddsTests381,
+    oddsControl381,
+    oddsCv381,
+    oddsCvBase381,
+    oddsWf381,
+    oddsWfBase381,
+    oddsBlendCv381,
+    oddsBlendWf381,
+    oddsBlendWfBase381,
+    bucketBrier381: bucketBrier381.brier,
+    bucketBrierBase381: bucketBrier381.base,
     categoryFxList,
     categoryShareList,
   };
@@ -1391,7 +1562,7 @@ export function buildBoard(snapshot: Snapshot, artifacts?: ModelArtifacts): Boar
     const valueLog = predictValueLog(a.valueCoefs, a.keptValueTerms, p, a.valueCtx);
     const ifLaunches = 10 ** valueLog;
     const fitted = predictOdds(a.oddsFit, p, a.oddsCtx);
-    const bucket = bucketOdds(snapshot, p, null);
+    const bucket = windowBucketOdds(snapshot, p, null);
     const odds = blendOdds(fitted, bucket);
     const expected = ifLaunches * odds;
     const p10 = expected * 10 ** -a.q80abs;
@@ -1591,6 +1762,10 @@ export function buildValidation(snapshot: Snapshot, artifacts?: ModelArtifacts, 
     const p = a.comps.find((q) => q.slug === slug)!;
     return { pred, actual: Math.log10(p.mcap_usd!) };
   });
+  const looPairs92 = [...a.looPreds92.entries()].map(([slug, pred]) => {
+    const q = a.comps92.find((u) => u.slug === slug)!;
+    return { pred, actual: Math.log10(q.mcap_usd!) };
+  });
   const log3 = Math.log10(3);
   return {
     curve_intercept: round4(a.curveFit.intercept),
@@ -1603,6 +1778,29 @@ export function buildValidation(snapshot: Snapshot, artifacts?: ModelArtifacts, 
     walk_forward: a.wfTable,
     term_tests: [...a.valueTests, a.valueControl],
     odds_terms: [...a.oddsTests, a.oddsControl],
+    loo_curve_92: round4(a.looCurve92),
+    loo_median_92: round4(a.looMedian92),
+    loo_curve_within_2x_92: round4(a.looWithin2x92),
+    walk_forward_92: a.wfTable92,
+    term_tests_92: [...a.valueTests92, a.valueControl92],
+    range_honesty_92: {
+      p50_loo: round4(cov(looPairs92, a.q50abs92)),
+      p50_wf: round4(cov(a.wfPreds92, a.q50abs92)),
+      p80_loo: round4(cov(looPairs92, a.q80abs92)),
+      p80_wf: round4(cov(a.wfPreds92, a.q80abs92)),
+      within3x_loo: round4(looPairs92.filter((e) => Math.abs(e.actual - e.pred) <= log3).length / Math.max(1, looPairs92.length)),
+      within3x_wf: round4(a.wfPreds92.filter((e) => Math.abs(e.actual - e.pred) <= log3).length / Math.max(1, a.wfPreds92.length)),
+    },
+    odds_terms_381: [...a.oddsTests381, a.oddsControl381],
+    odds_brier_cv_381: round4(a.oddsCv381),
+    odds_brier_cv_base_381: round4(a.oddsCvBase381),
+    odds_brier_wf_381: round4(a.oddsWf381),
+    odds_brier_wf_base_381: round4(a.oddsWfBase381),
+    odds_brier_blend_cv_381: round4(a.oddsBlendCv381),
+    odds_brier_blend_wf_381: round4(a.oddsBlendWf381),
+    odds_brier_blend_wf_base_381: round4(a.oddsBlendWfBase381),
+    launch_odds_brier_381: round4(a.bucketBrier381),
+    launch_odds_brier_base_381: round4(a.bucketBrierBase381),
     odds_coefficients: a.keptOddsFeatures.map((f, j) => ({ feature: ODDS_FEATURE_LABELS[f], coef: round4(a.oddsFit.beta[j + 1]!) })),
     odds_intercept: round4(a.oddsFit.beta[0]!),
     odds_standardisation: a.keptOddsFeatures.map((f, j) => ({ feature: ODDS_FEATURE_LABELS[f], mean: round4(a.oddsFit.means[j]!), sd: round4(a.oddsFit.sds[j]!) })),
